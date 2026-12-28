@@ -1,0 +1,37 @@
+name: Update Bermuda Multi-Model Meteogram
+
+on:
+  schedule:
+    # Runs every 6 hours at 01:35, 07:35, 13:35, 19:35 UTC (shortly after 00Z/06Z/12Z/18Z cycles)
+    - cron: '35 1,7,13,19 * * *'
+  workflow_dispatch:  # Allows manual trigger from GitHub Actions UI
+
+permissions:
+  contents: write  # Allows the workflow to commit the updated PNG to docs/
+
+jobs:
+  build-meteogram:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Generate multi-model meteogram
+        run: python scripts/meteogram.py
+
+      - name: Commit and push updated chart to GitHub Pages
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add docs/latest_meteogram.png
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Update meteogram $(date -u +'%Y-%m-%d %H:%M UTC')" && git push)
