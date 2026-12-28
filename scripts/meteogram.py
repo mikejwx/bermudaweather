@@ -160,6 +160,7 @@ def build_meteogram():
 
     fig = plt.figure(figsize=(15.5, 12.5), dpi=150, facecolor="white")
     gs = fig.add_gridspec(4, 1, height_ratios=[1.6, 1.05, 1.15, 1.15], hspace=0.38)
+    fig.subplots_adjust(left=0.055, right=0.945, top=0.95, bottom=0.06)
 
     # --- PANEL 0: LAYMAN ACTION CARDS ---
     ax_cards = fig.add_subplot(gs[0])
