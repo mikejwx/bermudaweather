@@ -2,16 +2,30 @@ import numpy as np
 import urllib.request as request
 import pandas as pd
 import datetime as dt
+from pathlib import Path
+
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = REPO_ROOT / 'data'
+DAILY_DATA_FILE = DATA_DIR / 'daily_new.csv'
+LAST_WEEK_FILE = DATA_DIR / 'lastWeek.csv'
+USER_AGENT = 'BermudaWeather climate updater'
 
 
 # Read the existing data
-data = pd.read_csv('../daily_new.csv').to_dict(orient='list')
+daily = pd.read_csv(DAILY_DATA_FILE)
+daily = daily.drop_duplicates(subset='date', keep='last').sort_values('date', ignore_index=True)
+data = daily.to_dict(orient='list')
 
-latest_txkf = pd.read_csv('../../CurrentWeather/lastWeek.csv')
+latest_txkf = pd.read_csv(LAST_WEEK_FILE)
 latest_txkf['dt'] = [dt.datetime.strptime(dstr, '%Y-%m-%d %H:%M:%S') for dstr in latest_txkf['datetimes']]
 
 # Read the BWS climate page
-with request.urlopen('http://www.weather.bm/climate.asp') as climate_in:
+climate_request = request.Request(
+    'http://www.weather.bm/climate.asp',
+    headers={'User-Agent': USER_AGENT},
+)
+with request.urlopen(climate_request, timeout=30) as climate_in:
     lines = str(climate_in.read()).split('\\n')
 
 # Find the date of this report
@@ -69,12 +83,13 @@ if new_date.strftime('%Y-%m-%d') not in data['date']:
         
     # save back to daily_new.csv
     new_daily = pd.DataFrame(data)
-    new_daily.to_csv('../daily_new.csv', index=False)
+    new_daily = new_daily.drop_duplicates(subset='date', keep='last').sort_values('date', ignore_index=True)
+    new_daily.to_csv(DAILY_DATA_FILE, index=False)
 
 
 """
 # manually add obs
-data = pd.read_csv('../daily_new.csv').to_dict(orient='list')
+data = pd.read_csv(DAILY_DATA_FILE).to_dict(orient='list')
 new_data = {}
 new_data['date'] = '2023-05-06'
 new_data['Tmax'] = 20.5
@@ -93,5 +108,6 @@ data.loc[data['date'].str.startswith('2023'), 'ytdPrecip'] = np.round(np.cumsum(
 data = data.to_dict(orient='list')
 # save back to daily_new.csv
 new_daily = pd.DataFrame(data)
-new_daily.to_csv('../daily_new.csv', index=False)
+new_daily = new_daily.drop_duplicates(subset='date', keep='last').sort_values('date', ignore_index=True)
+new_daily.to_csv(DAILY_DATA_FILE, index=False)
 """

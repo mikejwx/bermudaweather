@@ -1,10 +1,20 @@
 import numpy as np
 import pandas as pd
+import matplotlib
+
+matplotlib.use('Agg')
+
 import matplotlib.pyplot as plt
 import datetime as dt
 import matplotlib.dates as mdates
+from pathlib import Path
 
 from matplotlib.legend import Legend
+
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = REPO_ROOT / 'data'
+DOCS_DIR = REPO_ROOT / 'docs'
 
 
 def last_day_of_month(any_day):
@@ -13,7 +23,7 @@ def last_day_of_month(any_day):
 
 
 # Read in the data
-daily = pd.read_csv(r'../daily_new.csv').to_dict(orient='list')
+daily = pd.read_csv(DATA_DIR / 'daily_new.csv').to_dict(orient='list')
 
 # Convert the dates to datetime instances
 daily['date'] = [dt.datetime.strptime(date, '%Y-%m-%d') for date in daily['date']]
@@ -100,7 +110,7 @@ if current_daily['date'][-1].month > 1:
 else:
     ax.text(current_date + dt.timedelta(days=1), 5*(t_max//5+1)*0.99, '{}\nHi: {:.1f}$^\circ$C\nLo: {:.1f}$^\circ$C'.format(current_date.strftime('%d %b'), current_daily['Tmax'][-1], current_daily['Tmin'][-1]), va='top', ha='left', weight='bold', fontsize=8)
 plt.grid(ls=':')
-plt.savefig('../latest_climo_temperatures.png', bbox_inches='tight', bbox_extra_artists=[lgd_tmax, lgd_tmin], dpi=300)
+plt.savefig(DOCS_DIR / 'latest_climo_temperatures.png', bbox_inches='tight', bbox_extra_artists=[lgd_tmax, lgd_tmin], dpi=300)
 plt.close('all')
 
 ### Make the precipitation figure ###
@@ -136,7 +146,7 @@ else:
                 (current_date, 0.5*(current_daily['ytdPrecip'][-1] + p_max)), 
                 ha='center', va='bottom', arrowprops=dict(arrowstyle='->', connectionstyle="arc3"), weight='bold')
 plt.grid(ls=':')
-plt.savefig('../latest_climo_precipitation.png', bbox_inches='tight', bbox_extra_artists=[lgd_prcp], dpi=300)
+plt.savefig(DOCS_DIR / 'latest_climo_precipitation.png', bbox_inches='tight', bbox_extra_artists=[lgd_prcp], dpi=300)
 plt.close('all')
 
 ### Make the precipitation accumulation figure ###
@@ -177,7 +187,7 @@ for panel_no, key in enumerate(['7Precip', '30Precip', '90Precip', '365Precip'])
 
 lgd_prcp = ax.legend(prcp_legend_items, ['Min/Max', '10/90th Percentile', '25th-75th Percentile', 'Median ({}-{})'.format(climo_range[0], climo_range[1]), '{} Observations'.format(current_daily['date'][-1].year - 1)], bbox_to_anchor=(-0.1, -0.2), loc='upper center', ncol=5, frameon=False)
 lgd_prcp.set_title('Rainfall Sums', prop={'weight': 'bold'})
-plt.savefig('../latest_climo_precipitation_accum.png', bbox_inches='tight', bbox_extra_artists=[lgd_prcp])
+plt.savefig(DOCS_DIR / 'latest_climo_precipitation_accum.png', bbox_inches='tight', bbox_extra_artists=[lgd_prcp])
 plt.close('all')
 
 ### Make the sst plot ###
@@ -206,7 +216,7 @@ if current_daily['date'][-1].month > 1:
 else:
     ax.text(current_date + dt.timedelta(days=1), 32.5*0.99, '{}\nSST: {:.1f}$^\circ$C'.format(current_date.strftime('%d %b'), current_daily['BWS_SST'][-1]), va='top', ha='left', weight='bold', fontsize=8)
 plt.grid(ls=':')
-plt.savefig('../latest_climo_sst.png', dpi=300, bbox_inches='tight', bbox_extra_artists=[lgd,])
+plt.savefig(DOCS_DIR / 'latest_climo_sst.png', dpi=300, bbox_inches='tight', bbox_extra_artists=[lgd,])
 plt.close('all')
 
 
@@ -242,5 +252,5 @@ yax2 = ax.secondary_yaxis('right')
 yax2.set_yticks([34, 48, 64])
 yax2.set_yticklabels(['Gale', 'Storm', 'Hurricane'])
 plt.grid(ls=':')
-plt.savefig('../latest_climo_wind.png', dpi=300, bbox_inches='tight', bbox_extra_artists=[lgd,])
+plt.savefig(DOCS_DIR / 'latest_climo_wind.png', dpi=300, bbox_inches='tight', bbox_extra_artists=[lgd,])
 plt.close('all')

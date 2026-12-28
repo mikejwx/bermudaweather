@@ -1,20 +1,21 @@
 import datetime as dt
 import numpy as np
-import os
 import pandas as pd
+from pathlib import Path
+
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = REPO_ROOT / 'data'
 
 
 ##### read in the latest climate data #####
-# change to the climate data folder
-os.chdir(r'/mnt/c/Users/mcjoh/Dropbox/Climate')
-
 # read the climate data
-climo_data = pd.read_csv('daily_new.csv')
+climo_data = pd.read_csv(DATA_DIR / 'daily_new.csv')
 
 ##### parse into the key data and write out #####
 
 # set up an excel writer
-with pd.ExcelWriter('Bermuda Climate Data.xlsx', engine='openpyxl') as writer:
+with pd.ExcelWriter(DATA_DIR / 'Bermuda Climate Data.xlsx', engine='openpyxl') as writer:
     # create a readme
     readme = pd.DataFrame({'Change Log': ['2024-10-16'],
                            'Version': ['v1.0'],
