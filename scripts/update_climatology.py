@@ -247,6 +247,7 @@ def generate_surface_climatology() -> None:
         prcp_legend_items += ax.plot(climo_year, climo['max'][key], color='seagreen', ls=':', alpha=0.5)
         prcp_legend_items += ax.plot(climo_year, climo['90th'][key], color='seagreen', alpha=0.5)
         prcp_legend_items += [ax.fill_between(climo_year, climo['25th'][key], climo['75th'][key], facecolor='seagreen', edgecolor='none', alpha=0.5)]
+        prcp_legend_items += ax.plot(current_daily['date'], current_daily[key], lw=1.5, color='darkgreen')
         ax.plot(climo_year, climo['10th'][key], color='seagreen', alpha=0.5)
         ax.plot(climo_year, climo['min'][key], color='seagreen', ls=':', alpha=0.5)
         prcp_legend_items += ax.plot(climo_year, climo['median'][key], color='grey')
