@@ -1,9 +1,10 @@
 import numpy as np
 import matplotlib.pyplot as plt
+import indices
+
+from constants import *
 from matplotlib import gridspec
 from scipy import interpolate
-from constants import *
-import indices
 
 
 def getThetaE(theta, temperature, pressure, t_units = 'K', p_units = 'hPa'):

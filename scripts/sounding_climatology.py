@@ -3,9 +3,9 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import datetime as dt
 import matplotlib.dates as mdates
-from matplotlib.legend import Legend
 import matplotlib.patheffects as pe
 
+from matplotlib.legend import Legend
 
 def last_day_of_month(any_day):
     next_month = any_day.replace(day=28) + dt.timedelta(days=4)

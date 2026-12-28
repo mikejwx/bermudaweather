@@ -1,6 +1,8 @@
 import pandas as pd
 import numpy as np
 
+from constants import *
+
 def getQ(TIN, RHIN, PIN, t_units='C', p_units='hPa'):
     """
     Uses equations from Bolton (1980) to calculate the specific humidity from the temperature (TIN),
@@ -13,7 +15,6 @@ def getQ(TIN, RHIN, PIN, t_units='C', p_units='hPa'):
     This method is not appropriate for temperatures lower than -80 C.
     Specific humidity is set to zero where temperature is lower than -80 C.
     """
-    EPS = 0.622
     if (type(TIN) == int) or (type(TIN) in [float, np.float16, np.float32, np.float64]):
         TIN = np.array([TIN])
     if (type(RHIN) == int) or (type(RHIN) in [float, np.float16, np.float32, np.float64]):
@@ -23,7 +24,7 @@ def getQ(TIN, RHIN, PIN, t_units='C', p_units='hPa'):
     
     #convert to degC
     if t_units == 'K':
-        TIN = TIN - 273.15
+        TIN = TIN - T_0
     #convert to Pa
     if p_units == 'Pa':
         p = PIN
@@ -61,8 +62,8 @@ daily = pd.read_csv('../daily_sounding.csv').to_dict(orient='list')
 
 rejected_idx = []
 wanted_p = [1000, 850, 700, 500]
-rho_1000 = 1
-rho_400 = 0.4
+rho_1000 = 1 # assume air density at 1000 hPa is 1 kg/m^3
+rho_400 = 0.4 # assume air density at 1000 hPa is 0.4 kg/m^3
 rho = 0.5*(rho_1000 + rho_400)
 z_400 = 7.5 # km
 for idx in range(len(daily['date'])):

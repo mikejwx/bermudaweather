@@ -4,8 +4,9 @@ import matplotlib.pyplot as plt
 import datetime as dt
 import time
 import urllib.request as request
-from urllib.error import HTTPError
 import os
+
+from urllib.error import HTTPError
 
 
 """
