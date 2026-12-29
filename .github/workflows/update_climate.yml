@@ -3,7 +3,7 @@ name: Update Bermuda Climatology Charts
 on:
   schedule:
     # Runs once daily at 06:15 UTC (02:15 AST, after 06Z daily climate rollover)
-    - cron: '15 6 * * *'
+    - cron: '0 7 * * *'
   workflow_dispatch:
 
 permissions:
