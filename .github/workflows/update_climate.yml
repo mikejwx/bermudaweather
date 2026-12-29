@@ -2,13 +2,18 @@ name: Update Bermuda Climatology Charts
 
 on:
   schedule:
-    # Runs once daily at 06:15 UTC (02:15 AST, after 06Z daily climate rollover)
+    # Runs once daily at 07:00 UTC (03:00 AST, after 06Z daily climate rollover)
     - cron: '0 7 * * *'
   workflow_dispatch:
 
 permissions:
   contents: write
 
+# Queue concurrent workflows on the same repo instead of colliding on git push
+concurrency:
+  group: repo-pages-push
+  cancel-in-progress: false
+ 
 jobs:
   build-climate-charts:
     runs-on: ubuntu-latest
@@ -34,4 +39,8 @@ jobs:
           git config --local user.email "github-actions[bot]@https://github.com"
           git config --local user.name "github-actions[bot]"
           git add docs/latest_climo_*.png "docs/Bermuda Climate Data.xlsx" data/*.csv
-          git diff --quiet && git diff --staged --quiet || (git commit -m "Update climatology charts $(date -u +'%Y-%m-%d')" && git push)
+          if ! git diff --quiet || ! git diff --staged --quiet; then
+            git commit -m "Update climatology charts $(date -u +'%Y-%m-%d')"
+            git pull --rebase origin main
+            git push origin main
+          fi
