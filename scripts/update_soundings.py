@@ -8,7 +8,7 @@ import logging
 import re
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import quote
+from constants import EPS, T_0, g
 
 import matplotlib.dates as mdates
 import matplotlib.patheffects as path_effects
@@ -22,7 +22,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = REPO_ROOT / "data"
 DOCS_DIR = REPO_ROOT / "docs"
 USER_AGENT_HEADERS = {"User-Agent": "BermudaWeatherBot/2.0"}
-WYOMING_SOUNDING_URL = "https://weather.uwyo.edu/wsgi/sounding"
+WYOMING_SOUNDING_URL = "https://weather.arcc.uwyo.edu/wsgi/sounding"
 PRESSURE_LEVELS = [1000, 850, 700, 500]
 PROFILE_FIELDS = [
     "PRES",
@@ -32,102 +32,97 @@ PROFILE_FIELDS = [
     "RELH",
     "MIXR",
     "DRCT",
-    "SKNT",
+    "SPED",
     "THTA",
     "THTE",
     "THTV",
 ]
-PROFILE_EXTRA_FIELDS = ["DWPT", "RELH", "MIXR", "THTA", "THTE", "THTV"]
-INDEX_COLUMNS = [
-    "Showalter",
-    "Lifted",
-    "SWEAT",
-    "K-index",
-    "TotalTotals",
-    "CAPE",
-    "CIN",
-    "BRN",
-    "Plcl",
-    "MLtheta",
-    "MLq",
-    "thickness",
-    "PWAT",
-]
 INDEX_LABELS = {
-    "Showalter index": "Showalter",
-    "Lifted index": "Lifted",
-    "SWEAT index": "SWEAT",
-    "K index": "K-index",
-    "Totals totals index": "TotalTotals",
-    "Convective Available Potential Energy": "CAPE",
-    "Convective Inhibition": "CIN",
-    "Bulk Richardson Number": "BRN",
-    "Pres [hPa] of the Lifted Condensation Level": "Plcl",
-    "Mean mixed layer potential temperature": "MLtheta",
-    "Mean mixed layer mixing ratio": "MLq",
-    "1000 hPa to 500 hPa thickness": "thickness",
-    "Precipitable water [mm] for entire sounding": "PWAT",
+    "SHOW": "Showalter Index",
+    "LFVT": "Virtual Lifted Index",
+    "SWET": "SWEAT index",
+    "KINX": "K Index",
+    "TOTL": "Total Totals",
+    "MUCAPE": "Most Unstable CAPE",
+    "MUCIN": "Most Unstable CIN",
+    "LCLP": "Lifted Condensation Level",
+    "PWAT": "Precipitable Water",
 }
-SOUNDING_COLUMNS = (
-    INDEX_COLUMNS
-    + ["date", "timestamp"]
+INDEX_COLUMNS = list(INDEX_LABELS.values())
+NEW_SCHEMA_COLUMNS = (
+    list(INDEX_LABELS.values())
+    + ["date"]
     + [
         f"{prefix}{level:04d}"
         for level in PRESSURE_LEVELS
         for prefix in ("T", "Z", "D", "U")
     ]
-    + [
-        f"{field}{level:04d}"
-        for level in PRESSURE_LEVELS
-        for field in PROFILE_EXTRA_FIELDS
-    ]
 )
-EPS = 0.018 / 0.0289
+LEGACY_INDEX_COLUMNS = {
+    "Showalter Index": "Showalter",
+    "Virtual Lifted Index": "Lifted",
+    "SWEAT index": "SWEAT",
+    "K Index": "K-index",
+    "Total Totals": "TotalTotals",
+    "Most Unstable CAPE": "CAPE",
+    "Most Unstable CIN": "CIN",
+    "Lifted Condensation Level": "Plcl",
+    "Precipitable Water": "PWAT",
+}
+WIND_SPEED_TO_KNOTS = 1.9438444924406
 LOGGER = logging.getLogger(__name__)
 
 
 def _deduplicate_soundings(data: pd.DataFrame) -> pd.DataFrame:
     if data.empty:
         return data
+    result = data.drop_duplicates(subset="date", keep="last").copy()
+    result["_sort_date"] = pd.to_datetime(result["date"], errors="raise")
+    result = result.sort_values("_sort_date").drop(columns="_sort_date")
+    return result.reindex(columns=NEW_SCHEMA_COLUMNS).reset_index(drop=True)
 
-    time_column = "timestamp" if "timestamp" in data.columns else "date"
-    if time_column not in data.columns:
-        raise ValueError("Sounding data must contain a date or timestamp column")
 
-    key_columns = [time_column]
-    pressure_column = next(
-        (column for column in ("pressure", "level", "PRES") if column in data.columns),
-        None,
-    )
-    if pressure_column:
-        key_columns.append(pressure_column)
-    result = data.drop_duplicates(subset=key_columns, keep="last").copy()
-    result["_sort_time"] = pd.to_datetime(result[time_column], errors="raise")
-    result = result.sort_values("_sort_time").drop(columns="_sort_time")
-    return result.reset_index(drop=True)
+def _normalize_sounding_columns(data: pd.DataFrame) -> pd.DataFrame:
+    if "date" not in data.columns:
+        raise ValueError("Sounding data is missing its date column")
+
+    normalized = pd.DataFrame(index=data.index)
+    for column in NEW_SCHEMA_COLUMNS:
+        source_names = [column]
+        legacy_name = LEGACY_INDEX_COLUMNS.get(column)
+        if legacy_name:
+            source_names.append(legacy_name)
+        matching_columns = []
+        for source_name in source_names:
+            matching_columns.extend(
+                name
+                for name in data.columns
+                if name == source_name
+                or re.fullmatch(rf"{re.escape(source_name)}\.\d+", name)
+            )
+        if matching_columns:
+            value = data[matching_columns[0]]
+            for matching_column in matching_columns[1:]:
+                value = value.combine_first(data[matching_column])
+            normalized[column] = value
+        else:
+            normalized[column] = np.nan
+
+    dates = pd.to_datetime(normalized["date"], errors="coerce")
+    invalid_dates = dates.isna()
+    if invalid_dates.any():
+        LOGGER.warning("Dropping %d sounding rows with invalid dates", invalid_dates.sum())
+        normalized = normalized.loc[~invalid_dates].copy()
+        dates = dates.loc[~invalid_dates]
+    normalized["date"] = dates.dt.strftime("%Y-%m-%d")
+    return normalized.reindex(columns=NEW_SCHEMA_COLUMNS)
 
 
 def _read_sounding_csv(path: Path) -> pd.DataFrame:
     if not path.exists():
-        return pd.DataFrame(columns=SOUNDING_COLUMNS)
+        return pd.DataFrame(columns=NEW_SCHEMA_COLUMNS)
     data = pd.read_csv(path)
-    if "date" not in data.columns:
-        raise ValueError(f"{path} is missing its date column")
-    data["date"] = pd.to_datetime(data["date"], format="%Y-%m-%d").dt.strftime(
-        "%Y-%m-%d"
-    )
-    if "timestamp" not in data.columns:
-        data["timestamp"] = data["date"] + " 12:00:00"
-    else:
-        timestamps = pd.to_datetime(data["timestamp"], errors="raise")
-        if not timestamps.dt.hour.isin((0, 12)).all() or not (
-            timestamps.dt.minute.eq(0) & timestamps.dt.second.eq(0)
-        ).all():
-            raise ValueError(f"{path} contains a non-00Z/12Z sounding timestamp")
-        if not timestamps.dt.strftime("%Y-%m-%d").eq(data["date"]).all():
-            raise ValueError(f"{path} contains dates that do not match timestamps")
-        data["timestamp"] = timestamps.dt.strftime("%Y-%m-%d %H:%M:%S")
-    return _deduplicate_soundings(data)
+    return _deduplicate_soundings(_normalize_sounding_columns(data))
 
 
 class _SoundingHTMLParser(HTMLParser):
@@ -197,25 +192,16 @@ def _parse_wyoming_response(
         return None
 
     rows, lines = _profile_rows(body)
-    header_index = next(
-        (
-            index
-            for index, row in enumerate(rows)
-            if all(field in _header_fields(row) for field in PROFILE_FIELDS)
-        ),
-        None,
-    )
-    if header_index is None:
-        return None
+    # Grab the sounding ascent profile
+    header_index = [index for index, line in enumerate(lines) if 'Profile' in line][0] + 2
 
-    header = _header_fields(rows[header_index])
+    header = lines[header_index].split()
+    body_index = header_index + 3 # +1 is units, +2 is the horizontal bar, +3 is the first row of data
     profile_by_pressure = {}
-    for row in rows[header_index + 1 :]:
-        fields = row
-        if len(fields) == 1:
-            fields = fields[0].split()
-        if len(fields) < len(header):
-            continue
+    for line in lines[body_index:]:
+        fields = line.split()
+        if (len(fields) == 1) or (fields == "Indicies"):
+            break  # End of profile data
         try:
             values = {
                 name: float(value)
@@ -238,45 +224,32 @@ def _parse_wyoming_response(
     if any(level not in selected_levels for level in PRESSURE_LEVELS):
         return None
 
-    body_text = "\n".join(lines)
+    # grab the sounding indices
+    indices_index = [index for index, line in enumerate(lines) if 'Indicies' in line][0]
     parsed_indices = {}
-    number_pattern = r"([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][-+]?\d+)?)"
-    for source_label in INDEX_LABELS:
-        match = re.search(
-            rf"{re.escape(source_label)}\s*:\s*{number_pattern}",
-            body_text,
-            flags=re.IGNORECASE,
-        )
-        if match:
-            parsed_indices[source_label] = float(match.group(1))
-    if any(label not in parsed_indices for label in INDEX_LABELS):
-        return None
-
+    for idx, line in enumerate(lines[indices_index:]):
+        if line == "Description of the columns":
+            break # end of indices data
+        if line in INDEX_LABELS:
+            parsed_indices[line] = float(lines[indices_index + idx + 2])
     record = {
         output_column: parsed_indices[source_label]
         for source_label, output_column in INDEX_LABELS.items()
     }
     record["date"] = sounding_datetime.strftime("%Y-%m-%d")
-    record["timestamp"] = sounding_datetime.strftime("%Y-%m-%d %H:%M:%S")
     for pressure, values in selected_levels.items():
         record[f"T{pressure:04d}"] = values["TEMP"]
         record[f"Z{pressure:04d}"] = values["HGHT"]
         record[f"D{pressure:04d}"] = values["DRCT"]
-        record[f"U{pressure:04d}"] = values["SKNT"]
-        for field in PROFILE_EXTRA_FIELDS:
-            record[f"{field}{pressure:04d}"] = values[field]
+        record[f"U{pressure:04d}"] = (
+            values["SPED"] * WIND_SPEED_TO_KNOTS
+        )
     return record
 
 
 def _request_wyoming_sounding(sounding_datetime: dt.datetime) -> dict | None:
-    datetime_query = quote(
-        sounding_datetime.strftime("%Y-%m-%d %H:00:00"),
-        safe=":",
-    )
-    url = (
-        f"{WYOMING_SOUNDING_URL}?datetime={datetime_query}"
-        "&id=78016&src=FM35&type=TEXT%3ALIST"
-    )
+    datetime_query = f"{sounding_datetime.strftime('%Y-%m-%d')}%20{sounding_datetime.strftime('%H')}:00:00"
+    url = f"{WYOMING_SOUNDING_URL}?datetime={datetime_query}&id=78016&src=FM35&type=TEXT%3ALIST"
     try:
         response = requests.get(url, headers=USER_AGENT_HEADERS, timeout=45)
         response.raise_for_status()
@@ -307,28 +280,25 @@ def fetch_wyoming_soundings() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     daily_file = DATA_DIR / "daily_sounding.csv"
     data = _read_sounding_csv(daily_file)
+    data.to_csv(daily_file, index=False)
     now_utc = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
     if data.empty:
-        first_datetime = dt.datetime(1979, 1, 1, 0)
+        first_date = dt.date(1979, 1, 1)
     else:
-        latest_datetime = pd.to_datetime(data["timestamp"]).max().to_pydatetime()
-        first_datetime = max(
-            dt.datetime(1979, 1, 1, 0),
-            latest_datetime - dt.timedelta(days=2),
+        latest_date = pd.to_datetime(data["date"]).max().date()
+        first_date = max(
+            dt.date(1979, 1, 1),
+            latest_date - dt.timedelta(days=365),
         )
 
     latest_cycle_hour = 12 if now_utc.hour >= 12 else 0
-    last_datetime = now_utc.replace(
-        hour=latest_cycle_hour, minute=0, second=0, microsecond=0
-    )
+    last_date = now_utc.date()
     new_records = []
-    current_date = first_datetime.date()
-    while current_date <= last_datetime.date():
+    current_date = first_date
+    while current_date <= last_date:
         for cycle_hour in (0, 12):
-            sounding_datetime = dt.datetime.combine(
-                current_date, dt.time(hour=cycle_hour)
-            )
-            if first_datetime <= sounding_datetime <= last_datetime:
+            sounding_datetime = dt.datetime.combine(current_date, dt.time(hour=cycle_hour))
+            if current_date < last_date or cycle_hour <= latest_cycle_hour:
                 LOGGER.info(
                     "Fetching Bermuda %02dZ sounding for %s",
                     cycle_hour,
@@ -336,18 +306,19 @@ def fetch_wyoming_soundings() -> None:
                 )
                 record = _request_wyoming_sounding(sounding_datetime)
                 if record is not None:
-                    new_records.append(record)
+                    data = pd.concat(
+                        (data, pd.DataFrame([record])), ignore_index=True
+                    )
+                    data = _deduplicate_soundings(data)
+                    data.to_csv(daily_file, index=False)
+                    LOGGER.info(
+                        "Saved %s unique sounding dates to %s", len(data), daily_file
+                    )
         current_date += dt.timedelta(days=1)
-
-    if new_records:
-        data = pd.concat((data, pd.DataFrame(new_records)), ignore_index=True)
-    data = _deduplicate_soundings(data)
-    data.to_csv(daily_file, index=False)
-    LOGGER.info("Saved %s unique sounding timestamps to %s", len(data), daily_file)
 
 
 def _specific_humidity(temperature_c: np.ndarray, pressure_hpa: float) -> np.ndarray:
-    temperature_k = temperature_c + 273.15
+    temperature_k = temperature_c + T_0
     coefficients = (
         0.6105851e3,
         0.4440316e2,
@@ -389,15 +360,9 @@ def _specific_humidity(temperature_c: np.ndarray, pressure_hpa: float) -> np.nda
 
 
 def _sounding_qc_mask(data: pd.DataFrame) -> pd.Series:
-    numeric_columns = [
-        column for column in data.columns if column not in ("date", "timestamp")
-    ]
+    numeric_columns = [column for column in data.columns if column != "date"]
     numeric = data[numeric_columns].apply(pd.to_numeric, errors="coerce")
-    required = INDEX_COLUMNS + [
-        f"{prefix}{level:04d}"
-        for level in PRESSURE_LEVELS
-        for prefix in ("T", "Z", "D", "U")
-    ]
+    required = [column for column in NEW_SCHEMA_COLUMNS if column != "date"]
     complete = numeric[required].notna().all(axis=1)
 
     temperature_1000 = numeric["T1000"]
@@ -411,28 +376,23 @@ def _sounding_qc_mask(data: pd.DataFrame) -> pd.Series:
             for level in PRESSURE_LEVELS
         ]
     ).any(axis=1)
-    rejected |= (numeric["PWAT"] <= 0).to_numpy()
-    rejected |= (numeric["MLq"] < 0.3 * q_1000)
-    rejected |= (numeric["MLq"] > q_1000)
-    rejected |= (numeric["PWAT"] > pwat_max)
+    precipitable_water = numeric["Precipitable Water"]
+    rejected |= (precipitable_water <= 0).to_numpy()
+    rejected |= (precipitable_water > pwat_max)
     rejected |= np.column_stack(
         [
             numeric[f"T{level:04d}"].to_numpy()
-            > 35 - 0.0065 * 100 * (1017 - level) / 9.81
+            > 35 - 0.0065 * 100 * (1017 - level) / g
             for level in PRESSURE_LEVELS
         ]
     ).any(axis=1)
     rejected |= np.column_stack(
         [
             numeric[f"T{level:04d}"].to_numpy()
-            < 4 - 0.0065 * 100 * (1017 - level) / 9.81
+            < 4 - 0.0065 * 100 * (1017 - level) / g
             for level in PRESSURE_LEVELS
         ]
     ).any(axis=1)
-    rejected |= (numeric["MLtheta"] > temperature_1000 + 273.15 + 1)
-    rejected |= (numeric["MLtheta"] < temperature_1000 + 273.15 - 1)
-    rejected |= (numeric["thickness"] > 5900)
-    rejected |= (numeric["thickness"] < 5300)
     return pd.Series(~np.asarray(rejected), index=data.index)
 
 
@@ -473,7 +433,7 @@ def qc_soundings() -> None:
     qc_file = DATA_DIR / "daily_sounding_qc.csv"
     raw = _read_sounding_csv(raw_file)
     if raw.empty:
-        pd.DataFrame(columns=SOUNDING_COLUMNS).to_csv(qc_file, index=False)
+        pd.DataFrame(columns=NEW_SCHEMA_COLUMNS).to_csv(qc_file, index=False)
         print("No sounding observations available for quality control")
         return
 
@@ -522,19 +482,15 @@ def _plot_sounding_climatology(daily: pd.DataFrame, current_year: int) -> None:
     sample_year = [dt.datetime(2001, 1, 1) + dt.timedelta(days=i) for i in range(365)]
     plot_dates = [day.replace(year=current_year) for day in sample_year]
     labels = {
-        "Showalter": "Showalter Index",
-        "Lifted": "Lifted Index ($^{\\circ}$C)",
-        "SWEAT": "SWEAT Index",
-        "K-index": "K-index",
-        "TotalTotals": "Total Totals",
-        "CAPE": "Convective Available Potential Energy (J/kg)",
-        "CIN": "Convective Inhibition (J/kg)",
-        "BRN": "Bulk Richardson Number",
-        "Plcl": "Pressure of the Lifting Condensation Level (hPa)",
-        "MLtheta": "Mixed Layer Mean Potential Temperature (K)",
-        "MLq": "Mixed Layer Mean Mixing Ratio (g/kg)",
-        "thickness": "1000-500 hPa thickness (m)",
-        "PWAT": "Precipitable Water (mm)",
+        "Showalter Index": "Showalter Index",
+        "Virtual Lifted Index": "Virtual Lifted Index ($^{\\circ}$C)",
+        "SWEAT index": "SWEAT Index",
+        "K Index": "K Index",
+        "Total Totals": "Total Totals",
+        "Most Unstable CAPE": "Most Unstable CAPE (J/kg)",
+        "Most Unstable CIN": "Most Unstable CIN (J/kg)",
+        "Lifted Condensation Level": "Lifted Condensation Level (hPa)",
+        "Precipitable Water": "Precipitable Water (mm)",
     }
     for level in PRESSURE_LEVELS:
         labels[f"T{level:04d}"] = f"Temperature at {level} hPa ($^\\circ$C)"
@@ -577,7 +533,7 @@ def _plot_sounding_climatology(daily: pd.DataFrame, current_year: int) -> None:
             ymax += 5
 
         figure, axis = plt.subplots()
-        axis.set_title(f"Bermuda 1200 UTC {column}", loc="left")
+        axis.set_title(f"Bermuda Upper-Air {column}", loc="left")
         axis.set_xlim(
             [dt.datetime(current_year, 1, 1), dt.datetime(current_year, 12, 31)]
         )
@@ -618,10 +574,10 @@ def _plot_sounding_climatology(daily: pd.DataFrame, current_year: int) -> None:
             weight="bold",
             fontsize=8,
         )
-        if column == "K-index":
+        if column == "K Index":
             axis.axhline(30, color="lightgrey", linestyle=":")
             axis.axhline(40, color="lightgrey", linestyle=":")
-        elif column == "Lifted":
+        elif column == "Virtual Lifted Index":
             axis.axhline(0, color="cyan", linestyle=":")
             axis.axhline(-3, color="gold", linestyle=":")
             axis.axhline(-6, color="orange", linestyle=":")
@@ -690,7 +646,7 @@ def _plot_wind_direction_climatology(
             marker="o",
             linestyle="None",
         )
-        axis.set_title(f"Bermuda 1200 UTC {column}", loc="left")
+        axis.set_title(f"Bermuda Upper-Air {column}", loc="left")
         axis.set_xticks(0.5 * (month_breaks[1:] + month_breaks[:-1]))
         axis.set_xticklabels(
             ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -712,14 +668,8 @@ def generate_sounding_climatology() -> None:
         return
     DOCS_DIR.mkdir(parents=True, exist_ok=True)
     daily = _deduplicate_soundings(daily)
-    timestamps = pd.to_datetime(daily["timestamp"])
-    daily = daily.loc[timestamps.dt.hour.eq(12)].copy()
-    if daily.empty:
-        LOGGER.warning("No quality-controlled 12Z soundings are available to plot")
-        return
     current_year = pd.to_datetime(daily["date"]).max().year
     _plot_sounding_climatology(daily, current_year)
-
 
 if __name__ == "__main__":
     fetch_wyoming_soundings()
