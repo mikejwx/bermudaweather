@@ -34,11 +34,14 @@ jobs:
       - name: Run climatology update
         run: python scripts/update_climatology.py
 
+      - name: Run soundings pipeline
+        run: python scripts/update_soundings.py
+
       - name: Commit updated climate data and charts
         run: |
           git config --local user.email "github-actions[bot]@https://github.com"
           git config --local user.name "github-actions[bot]"
-          git add docs/latest_climo_*.png "docs/Bermuda Climate Data.xlsx" data/*.csv
+          git add docs/*.png "docs/Bermuda Climate Data.xlsx" data/*.csv
           if ! git diff --quiet || ! git diff --staged --quiet; then
             git commit -m "Update climatology charts $(date -u +'%Y-%m-%d')"
             git pull --rebase origin main
